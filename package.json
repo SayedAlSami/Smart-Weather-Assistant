@@ -1,0 +1,12 @@
+{
+  "name": "smart-weather-assistant",
+  "version": "1.0.0",
+  "description": "Smart Weather Assistant: weather, tasks and hobby suggestions with an AI chat helper",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=18" },
+  "license": "MIT"
+}
