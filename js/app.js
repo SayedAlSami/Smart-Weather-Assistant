@@ -239,6 +239,8 @@ const YODA_LINES = [
     (m) => `“${m[1]}”, add it shall I? “Yes”, say, and questions I will ask.`],
   [/^\(I classified this hobby from general knowledge, so double-check the requirements\.\)$/,
     () => "(From general knowledge, this hobby I judged. Double-check it, you should.)"],
+  [/^\(I classified this hobby from general knowledge and the Wikipedia article “(.+)”, so double-check the requirements\.\)$/,
+    (m) => `(From general knowledge and the Wikipedia scroll “${m[1]}”, this hobby I judged. Double-check it, you should.)`],
 ];
 const YODA_WISDOM = [
   [/road risk|icy|slippery/i, "Slippery, the road to the dark side is."],
@@ -1431,7 +1433,13 @@ async function checkAndFile(profile, name, opts = {}) {
   const style = persona() ? persona().style : "detailed";
   let txt = HobbyAgent.explain(r, { name: cap(name), place: LOC.name, alts, style });
   if (profile.source === "ai" && style !== "concise")
-    txt += "\n" + voice("(I classified this hobby from general knowledge, so double-check the requirements.)");
+    txt +=
+      "\n" +
+      voice(
+        profile.ref
+          ? `(I classified this hobby from general knowledge and the Wikipedia article “${profile.ref.title}”, so double-check the requirements.)`
+          : "(I classified this hobby from general knowledge, so double-check the requirements.)",
+      );
   return voiced(txt);
 }
 /* Asked, not added: “Is surfing possible here?” */
@@ -1475,21 +1483,25 @@ function savedCards() {
     return {};
   }
 }
+/* Wikipedia's intro on the hobby, so the AI classifies from real text rather than memory alone.
+   Optional: any failure (offline, slow, no article) just means the AI classifies without it. */
+async function wikiLookup(name) {
+  try {
+    return HobbyAgent.parseWiki(await fetchJson(HobbyAgent.buildWikiUrl(name), 5000));
+  } catch (e) {
+    return null;
+  }
+}
 async function classifyHobby(name) {
   const key = name.toLowerCase().trim();
   const saved = savedCards()[key];
   if (saved && saved.id) return saved;
   if (!PROXY) return null;
+  const wiki = await wikiLookup(name);
   try {
-    const txt = await callModel(
-      [
-        { role: "system", content: HobbyAgent.classifyPrompt() },
-        { role: "user", content: name },
-      ],
-      15000,
-      { temperature: 0 },
-    );
+    const txt = await callModel(HobbyAgent.classifyMessages(name, wiki), 15000, { temperature: 0 });
     const profile = HobbyAgent.sanitizeProfile(HobbyAgent.extractJson(txt), name);
+    if (profile && wiki) profile.ref = { title: wiki.title, url: wiki.url };
     if (profile) {
       const all = savedCards();
       all[key] = profile;

@@ -71,11 +71,18 @@ function makeApp(world, storage = new Map()) {
       if (/offered to add these hobbies/.test(sys))
         return respond(200, { choices: [{ message: { content: JSON.stringify({ pick: world.offerPick || [] }) } }] });
       if (/classify a hobby/.test(sys)) {
-        const c = world.classify[body.messages[1].content.toLowerCase()];
+        world.lastClassify = body.messages[1].content;
+        const c = world.classify[body.messages[1].content.match(/^Hobby: (.+)$/m)[1].toLowerCase()];
         return c ? respond(200, { choices: [{ message: { content: "```json\n" + JSON.stringify(c) + "\n```" } }] }) : respond(200, { choices: [{ message: { content: "I do not know" } }] });
       }
       world.lastSys = sys;
       return respond(200, { choices: [{ message: { content: world.chatReply || "AI answer" } }] });
+    }
+    if (url.includes("en.wikipedia.org")) {
+      if (world.wikiFail) return respond(503, {});
+      const name = new URL(url).searchParams.get("gsrsearch").toLowerCase();
+      const page = (world.wiki || {})[name];
+      return respond(200, page ? { batchcomplete: "", query: { pages: { 1: { pageid: 1, ns: 0, ...page } } } } : { batchcomplete: "" });
     }
     if (url.includes("bigdatacloud")) return respond(200, { city: world.city });
     if (url.includes("overpass")) {
@@ -124,7 +131,7 @@ function makeApp(world, storage = new Map()) {
   };
 
   const sandbox = {
-    console, fetch, document, AbortController,
+    console, fetch, document, AbortController, URL, URLSearchParams,
     navigator: { geolocation: { getCurrentPosition: (ok, err) => Promise.resolve().then(() => (world.geoGranted ? ok({ coords: { latitude: world.lat, longitude: world.lon } }) : err({ code: 1 }))) } },
     location: { protocol: "http:", origin: "http://localhost:3000" },
     localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)) },
@@ -534,6 +541,46 @@ test("venues: rally racing needs a track, a gym needs a gym; safety and gear are
   assert.match(txt, /Check locally: .*racing licence/);
   assert.match(txt, /Bring today: warm layers, a hat and gloves/);
   assert.equal(app.S.hobbies["rally racing"], true);
+});
+
+test("unknown hobbies: the Wikipedia intro is looked up first and given to the AI as reference", async () => {
+  const extract = "Windsurfing is a wind-propelled water sport that is a combination of sailing and surfing. It uses a board and a sail, usually on the sea or large lakes.";
+  const app = await boot({ wiki: { windsurfing: { title: "Windsurfing", extract, fullurl: "https://en.wikipedia.org/wiki/Windsurfing" } } });
+  const t = await say(app, "add windsurfing as a hobby");
+  const wikiAt = app.world.calls.findIndex((u) => u.includes("en.wikipedia.org"));
+  const aiAt = app.world.calls.findIndex((u) => /chat/.test(u));
+  assert.ok(wikiAt >= 0 && wikiAt < aiAt, "Wikipedia is asked before the AI");
+  assert.match(app.world.lastClassify, /^Hobby: windsurfing/);
+  assert.match(app.world.lastClassify, /Wikipedia article "Windsurfing"/);
+  assert.ok(app.world.lastClassify.includes(extract));
+  assert.match(t, /general knowledge and the Wikipedia article “Windsurfing”/);
+  assert.equal(app.S.future.find((f) => f.name === "windsurfing").profile.ref.url, "https://en.wikipedia.org/wiki/Windsurfing");
+});
+
+test("unknown hobbies: no article, a disambiguation page or Wikipedia down -> the AI still classifies", async () => {
+  const a = await boot({ wikiFail: true });
+  assert.match(await say(a, "add origami as a hobby"), /Added to your hobbies/);
+  assert.doesNotMatch(a.world.lastClassify, /Wikipedia/);
+  const b = await boot({ wiki: { origami: { title: "Origami (disambiguation)", extract: "Origami may refer to: ".repeat(10), pageprops: { disambiguation: "" } } } });
+  const t = await say(b, "add origami as a hobby");
+  assert.match(t, /Added to your hobbies/);
+  assert.doesNotMatch(t, /Wikipedia/);
+  assert.doesNotMatch(b.world.lastClassify, /Wikipedia/);
+});
+
+test("wikipedia (pure): url and parsing", () => {
+  const A = require("../js/hobbyAgent.js");
+  const u = new URL(A.buildWikiUrl(" bog snorkelling "));
+  assert.equal(u.searchParams.get("gsrsearch"), "bog snorkelling");
+  assert.equal(u.searchParams.get("origin"), "*");
+  assert.equal(A.parseWiki(null), null);
+  assert.equal(A.parseWiki({ query: { pages: { "-1": { missing: "" } } } }), null);
+  assert.equal(A.parseWiki({ query: { pages: { 1: { title: "X", extract: "too short" } } } }), null);
+  const r = A.parseWiki({ query: { pages: { 7: { title: "Bog snorkelling", extract: "Bog  snorkelling\nis a sport. ".repeat(100) } } } });
+  assert.equal(r.title, "Bog snorkelling");
+  assert.equal(r.url, "https://en.wikipedia.org/wiki/Bog_snorkelling");
+  assert.ok(r.text.length <= 1500 && !/\s\s|\n/.test(r.text));
+  assert.equal(A.classifyMessages("x", null)[1].content, "Hobby: x");
 });
 
 test("hobby cards built by the AI are saved, so the AI is asked only once", async () => {
