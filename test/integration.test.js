@@ -72,6 +72,8 @@ function makeApp(world, storage = new Map()) {
         return respond(200, { choices: [{ message: { content: JSON.stringify({ pick: world.offerPick || [] }) } }] });
       if (/classify a hobby/.test(sys)) {
         world.lastClassify = body.messages[1].content;
+        world.classifyCalls = (world.classifyCalls || 0) + 1;
+        if (world.emptyFirst && world.classifyCalls === 1) return respond(200, { choices: [{ message: { content: "" } }] });
         const c = world.classify[body.messages[1].content.match(/^Hobby: (.+)$/m)[1].toLowerCase()];
         return c ? respond(200, { choices: [{ message: { content: "```json\n" + JSON.stringify(c) + "\n```" } }] }) : respond(200, { choices: [{ message: { content: "I do not know" } }] });
       }
@@ -581,6 +583,46 @@ test("wikipedia (pure): url and parsing", () => {
   assert.equal(r.url, "https://en.wikipedia.org/wiki/Bog_snorkelling");
   assert.ok(r.text.length <= 1500 && !/\s\s|\n/.test(r.text));
   assert.equal(A.classifyMessages("x", null)[1].content, "Hobby: x");
+});
+
+test("“I want to try” an unknown hobby: names the Wikipedia article and flags a missing season", async () => {
+  // the reported case: the AI gave a park and no season, so the app said it “works” in December
+  const bog = { kind: "sport", outdoor: true, geo: ["park"], season: null, limits: {}, near: ["community"] };
+  const extract = "Bog snorkelling is a sport in which competitors swim two lengths of a water-filled trench cut through a peat bog.";
+  const app = await boot({
+    classify: { ...baseWorld().classify, "bog snorkelling": bog },
+    wiki: { "bog snorkelling": { title: "Bog snorkelling", extract } },
+  });
+  const t = await say(app, "I want to try bog snorkelling");
+  assert.match(t, /Bog snorkelling may work near Lahti/);
+  assert.doesNotMatch(t, /Bog snorkelling works near Lahti/);
+  assert.match(t, /Could not check: .*Whether it suits this time of year \(the AI gave no season\)/);
+  assert.match(t, /general knowledge and the Wikipedia article “Bog snorkelling”/);
+  // the AI is now told the rules that would have prevented this
+  assert.match(app.world.lastClassify, /^Hobby: bog snorkelling/);
+});
+
+test("an empty AI reply is retried once before falling back to questions", async () => {
+  const app = await boot({ emptyFirst: true });
+  assert.match(await say(app, "add origami as a hobby"), /Added to your hobbies/);
+  assert.equal(app.world.classifyCalls, 2);
+});
+
+test("season safety net (pure): only outdoor AI hobbies with no season and no minimum temperature", () => {
+  const A = require("../js/hobbyAgent.js");
+  const climate = Array.from({ length: 12 }, (_, m) => ({ t: [-7, -7, -3, 4, 10, 14, 17, 15, 10, 4, -1, -4][m], snow: 0 }));
+  const se = (raw) => A.seasonal(A.sanitizeProfile(raw, "x"), climate, 11);
+  const gap = se({ kind: "sport", outdoor: true, geo: [], season: null, limits: {} });
+  assert.equal(gap.state, "unknown");
+  assert.equal(gap.aiGap, true);
+  assert.equal(se({ kind: "sport", outdoor: true, geo: [], season: null, limits: { minT: -20 } }).state, "year-round");
+  assert.equal(se({ kind: "creative", outdoor: false, geo: [] }).state, "year-round");
+  assert.equal(se({ kind: "water", outdoor: true, geo: ["water"], season: { minT: 12 }, limits: {} }).inSeason, false);
+  assert.equal(A.seasonal(A.byId("hiking"), climate, 11).state, "year-round", "catalogue hobbies are not affected");
+  const prompt = A.classifyPrompt();
+  assert.match(prompt, /in or on water .* MUST list "water" or "sea"/);
+  assert.match(prompt, /outdoor hobby MUST give "season" or "limits\.minT"/);
+  assert.match(prompt, /"near" only if it is directly used for this hobby/);
 });
 
 test("hobby cards built by the AI are saved, so the AI is asked only once", async () => {

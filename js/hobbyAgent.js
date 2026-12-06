@@ -555,6 +555,9 @@
   }
   function seasonal(profile, climate, month) {
     const s = profile.season;
+    if (!s && profile.source === "ai" && profile.outdoor && !(profile.limits && profile.limits.minT != null))
+      return { state: "unknown", inSeason: null, label: "", nextStart: null, aiGap: true,
+        detail: "The AI gave no season or minimum temperature for this hobby, so the time of year is unverified." };
     if (!s) return { state: "year-round", inSeason: true, label: "all year", nextStart: null, detail: "Not limited to a season." };
     if (!climate) return { state: "unknown", inSeason: null, label: "", nextStart: null, detail: "Climate history could not be loaded, so the season is unknown." };
     const ok = climate.map((c) => {
@@ -722,7 +725,7 @@
 
     const unknown = [];
     if (av.state === "unknown") unknown.push("Whether the place offers what it needs (map data)");
-    if (se.state === "unknown") unknown.push("Whether it is in season (climate data)");
+    if (se.state === "unknown") unknown.push(se.aiGap ? "Whether it suits this time of year (the AI gave no season)" : "Whether it is in season (climate data)");
     if (ice.state === "unknown") unknown.push("Lake ice thickness (temperature history unavailable)");
     const showNow = !FUTURE_STATUSES.includes(status);
     if (showNow) now.unknown.forEach((u) => unknown.push(u));
@@ -801,7 +804,7 @@
     const reason = (r.reason || "").toLowerCase();
     const next = se.nextStart != null ? MONTHS_FULL[se.nextStart] : null;
     return {
-      slot, missing, reason, next, label: se.label, unsure: r.availability.state === "unknown",
+      slot, missing, reason, next, label: se.label, unsure: r.availability.state === "unknown", seasonUnsure: se.state === "unknown" && !r.future,
       cozy: !r.future && !r.profile.outdoor ? n.cozy || null : null, // indoor + bad weather outside
       near: (r.nearby && r.nearby.found) || [],
       tips: r.tips || [],
@@ -822,7 +825,7 @@
       unavailable: `${name}: not available here (no ${f.missing}).`,
       unavailable_climate: `${name}: the climate here doesn't allow it.`,
       no_ice: f.ice && `${name}: not yet. Lake ice is probably ${f.ice.cm < 2 ? "not formed" : "too thin"} (about ${f.ice.cm} cm, estimated; ${f.ice.need} cm needed).`,
-    }[r.status] + (f.unsure ? " Map check failed, so the location is unverified." : ""));
+    }[r.status] + (f.unsure ? " Map check failed, so the location is unverified." : "") + (f.seasonUnsure ? " Season unverified: check it suits this time of year." : ""));
     if (f.ice && f.ice.state === "ok") L.push(`Ice: about ${f.ice.cm} cm (estimated, not measured). Check locally.`);
     if (f.ice && f.ice.state === "unknown") L.push("Ice: unknown. Check local ice reports.");
     if (f.tips.length) L.push("Bring: " + f.tips.join(", ") + ".");
@@ -852,6 +855,7 @@
     if (f.ice && f.ice.state === "ok") L.push(`The ice should be about ${f.ice.cm} cm by now 🧊 (my estimate from the temperatures, so check locally before you step on it!)`);
     if (f.ice && f.ice.state === "unknown") L.push("I couldn't estimate the ice thickness, so please check local ice reports first! 🧊");
     if (f.unsure) L.push("(I couldn't load the map, so I'm not 100% sure there's a good spot nearby.)");
+    if (f.seasonUnsure) L.push("(I couldn't tell which time of year it suits, so please check it's the right season before you go! 🗓️)");
     if (f.near.length) L.push(`Bonus: there's a ${f.near[0]}! 📍`);
     if (f.tips.length) L.push(`Pack ${listWords(f.tips)}! 🎒`);
     if (o.mode === "query") L.push(`Want it on your list? Just say “yes”! 😊`);
@@ -884,6 +888,7 @@
     if (f.ice && f.ice.state === "ok") L.push(`About ${f.ice.cm} cm, the ice should be. Guessed from the cold, this is. Check it yourself, you must.`);
     if (f.ice && f.ice.state === "unknown") L.push("The ice, see it I cannot. Ask the locals, you must.");
     if (f.unsure) L.push("Clouded, the map is. Certain of the place, I am not.");
+    if (f.seasonUnsure) L.push("The right season, see it I cannot. Check it first, you must.");
     if (f.near.length) L.push(`Near you, a ${f.near[0]} there is.`);
     if (f.tips.length) L.push(`Bring ${listWords(f.tips)}, you should.`);
     if (f.card && f.card.safety && f.card.safety.length && !r.future) L.push(`Careful, you must be: ${f.card.safety[0]}`);
@@ -897,8 +902,8 @@
   function explainDetailed(r, o) {
     const name = o.name, place = o.place || "your location", f = plainFacts(r);
     const L = [];
-    // if the map check failed we do not know whether the place offers what the hobby needs
-    const unsure = r.availability.state === "unknown";
+    // if the map check failed (or the AI gave no season) we cannot be sure it works here now
+    const unsure = r.availability.state === "unknown" || f.seasonUnsure;
     const possible = unsure ? "may be possible" : "is possible";
     const head = {
       feasible: unsure ? `${name} may work near ${place}.` : `${name} works near ${place}.`,
@@ -964,7 +969,10 @@
       '"checks" (array, max 2, short sentences naming local rules or permits worth checking; do not state legal facts), ' +
       `"near" (array, max 2, places that help but are not required, chosen ONLY from the same list), ` +
       '"gear" (array, max 4, short items), "cost" ("low"|"medium"|"high"), "social" ("solo"|"group"|"either"), ' +
-      '"safety" (array, max 1, a short safety sentence, or []). Indoor hobbies that need a venue (gym, pool, bowling alley...) list it in "geo". Do not invent data.'
+      '"safety" (array, max 1, a short safety sentence, or []). Indoor hobbies that need a venue (gym, pool, bowling alley...) list it in "geo". ' +
+      'Rules: a hobby done in or on water (swimming, snorkelling, paddling, sailing...) MUST list "water" or "sea" in "geo". ' +
+      'An outdoor hobby MUST give "season" or "limits.minT"; use a low minT (e.g. -20) only if it really is done in any weather all year. ' +
+      'List a place in "near" only if it is directly used for this hobby; otherwise use []. Do not invent data.'
     );
   }
   /* the general-knowledge card the AI fills in for an unknown hobby, cleaned like everything else it returns */

@@ -1431,16 +1431,20 @@ async function checkAndFile(profile, name, opts = {}) {
   S.quick = alts.map((a) => `Add ${a.name} as a hobby`);
   S.offer = offerFrom(alts);
   const style = persona() ? persona().style : "detailed";
-  let txt = HobbyAgent.explain(r, { name: cap(name), place: LOC.name, alts, style });
-  if (profile.source === "ai" && style !== "concise")
-    txt +=
-      "\n" +
-      voice(
-        profile.ref
-          ? `(I classified this hobby from general knowledge and the Wikipedia article “${profile.ref.title}”, so double-check the requirements.)`
-          : "(I classified this hobby from general knowledge, so double-check the requirements.)",
-      );
-  return voiced(txt);
+  const txt = HobbyAgent.explain(r, { name: cap(name), place: LOC.name, alts, style });
+  return voiced(txt + aiSourceNote(profile, style));
+}
+/* For hobbies the AI classified: say where the description came from, so the user knows to double-check it. */
+function aiSourceNote(profile, style) {
+  if (profile.source !== "ai" || style === "concise") return "";
+  return (
+    "\n" +
+    voice(
+      profile.ref
+        ? `(I classified this hobby from general knowledge and the Wikipedia article “${profile.ref.title}”, so double-check the requirements.)`
+        : "(I classified this hobby from general knowledge, so double-check the requirements.)",
+    )
+  );
 }
 /* Asked, not added: “Is surfing possible here?” */
 const FEAS_RE =
@@ -1462,14 +1466,9 @@ async function answerFeasibility(profile, asked) {
       : HobbyAgent.recommend(c, { exclude: new Set(Object.keys(S.hobbies)), like: profile });
   // “yes” now adds the hobby that was asked about; a name or “the first one” picks an alternative
   S.offer = offerFrom(alts, { name, id: profile.id });
+  const style = persona() ? persona().style : "detailed";
   return voiced(
-    HobbyAgent.explain(r, {
-      name: cap(name),
-      place: LOC.name,
-      alts,
-      mode: "query",
-      style: persona() ? persona().style : "detailed",
-    }),
+    HobbyAgent.explain(r, { name: cap(name), place: LOC.name, alts, mode: "query", style }) + aiSourceNote(profile, style),
   );
 }
 /* Hobbies outside the catalogue: the AI only classifies the hobby; the verdict still comes from real data. */
@@ -1499,8 +1498,12 @@ async function classifyHobby(name) {
   if (!PROXY) return null;
   const wiki = await wikiLookup(name);
   try {
-    const txt = await callModel(HobbyAgent.classifyMessages(name, wiki), 15000, { temperature: 0 });
-    const profile = HobbyAgent.sanitizeProfile(HobbyAgent.extractJson(txt), name);
+    // the model now and then replies with nothing usable (empty or not JSON): ask once more before giving up
+    let profile = null;
+    for (let i = 0; i < 2 && !profile; i++) {
+      const txt = await callModel(HobbyAgent.classifyMessages(name, wiki), 15000, { temperature: 0 });
+      profile = HobbyAgent.sanitizeProfile(HobbyAgent.extractJson(txt), name);
+    }
     if (profile && wiki) profile.ref = { title: wiki.title, url: wiki.url };
     if (profile) {
       const all = savedCards();
