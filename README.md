@@ -2,6 +2,10 @@
 
 A weather assistant web app that shows local conditions and forecasts (Open-Meteo), helps plan tasks and hobbies around the weather, and includes an AI chat helper (Groq).
 
+## How new hobbies are checked
+
+When you add a hobby the app doesn't know, it looks up the hobby on Wikipedia and passes the start of the best-matching article to the AI as reference text. The AI uses that text to describe the hobby's needs, such as the place, season and weather limits. The app then decides from real data whether the hobby works where you are: map data (OpenStreetMap), last year's climate and the current forecast. The reply names the article that was used. If Wikipedia has no matching article or can't be reached, the AI describes the hobby from general knowledge. If the AI is also unavailable, the app asks you a few questions about the hobby instead. Each new hobby's description is saved in the browser, so it is looked up only once.
+
 ## Run locally
 
 Requires Node.js 18 or newer. No packages to install.
