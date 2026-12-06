@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: smart-weather-assistant
+    runtime: node
+    plan: free
+    buildCommand: "true"
+    startCommand: npm start
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false

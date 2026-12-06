@@ -30,3 +30,9 @@ npm test
 - `css/styles.css` – styles
 - `js/` – app logic (`app.js`), hobby agent, road conditions, icons
 - `test/` – integration tests
+
+## Deploy on Render (free)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/SayedAlSami/Smart-Weather-Assistant)
+
+Click the button, sign in with GitHub, paste your Groq key when asked for `GROQ_API_KEY`, and click **Apply**. Visitors never need a key: it stays on the server.
