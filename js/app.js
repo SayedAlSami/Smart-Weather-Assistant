@@ -1,5 +1,7 @@
 /* The API key lives on the server (server.js), never in this file. */
 const PROXY = location.protocol !== "file:";
+/* The AI model is fixed (server.js sets the same one on every request). */
+const MODEL = "openai/gpt-oss-20b";
 /* ---------- small shared helpers for the hobby feasibility agent (logic lives in js/hobbyAgent.js) ---------- */
 const FUT_KEY = "hobbyFutureInterests.v1";
 const HFA_STORE = {
@@ -62,7 +64,6 @@ const S = {
   rsel: null, // hour picked on the Roads tab
   camI: 0, // which view of the road camera is shown
   src: "",
-  model: "openai/gpt-oss-20b",
   hobbies: {
     running: true,
     cycling: true,
@@ -1579,7 +1580,7 @@ async function callModel(messages, ms = 20000, extra = {}) {
       method: "POST",
       signal: c.signal,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: S.model, messages, ...extra }),
+      body: JSON.stringify({ model: MODEL, messages, ...extra }),
     });
     const responseText = await r.text();
     let j;
@@ -2212,8 +2213,7 @@ function chat() {
   return `<section class="card chatcard"><div class="chead"><span class="av">${p.emoji}</span><span><b>${esc(p.name)}</b><small>Your assistant</small></span><button class="pchg" id="pchg">Change</button></div>
    <div class="chat" id="cl">${S.chat.map((m) => bubble(m, p.emoji)).join("")}</div></section>
    <div class="chips scroll">${qs.map((q) => `<button data-q="${attr(q)}">${esc(q)}</button>`).join("")}</div>
-   <div class="composer"><input id="ci" placeholder="Ask about your plans" autocomplete="off"><button class="act" id="cs" aria-label="Send">${I("send")}</button></div>
-   <details class="card settings"><summary>AI model</summary><div class="form"><input id="cm" value="${attr(S.model)}" placeholder="Model name"><small class="note">The key is kept on the server. Without the server, answers come from the built-in logic.</small></div></details>`;
+   <div class="composer"><input id="ci" placeholder="Ask about your plans" autocomplete="off"><button class="act" id="cs" aria-label="Send">${I("send")}</button></div>`;
 }
 
 /* ---------- loading and location ---------- */
@@ -2355,11 +2355,7 @@ document.addEventListener("click", (e) => {
     }
   } else if (b.id === "cs") {
     const v = $("#ci").value.trim();
-    if (v) {
-      const cm = $("#cm");
-      S.model = (cm && cm.value.trim()) || S.model;
-      ask(v);
-    }
+    if (v) ask(v);
   } else if (d.fdel) {
     S.future.splice(+d.fdel, 1);
     saveFuture();

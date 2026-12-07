@@ -995,15 +995,6 @@ summary:focus-visible {
   border-color: var(--cy);
   color: #fff;
 }
-.settings summary {
-  cursor: pointer;
-  color: var(--mt);
-  font-size: 13px;
-  font-weight: 600;
-}
-.settings[open] summary {
-  margin-bottom: var(--s2);
-}
 .ptitle {
   margin: 0 0 10px;
   font-weight: 600;

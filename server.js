@@ -16,6 +16,8 @@ const KEY = process.env.GROQ_API_KEY;
 const PORT = process.env.PORT || 3000;
 const AI_URL =
   process.env.AI_URL || "https://api.groq.com/openai/v1/chat/completions";
+// The one model the app uses. The server sets it on every request, so a browser cannot pick another.
+const MODEL = "openai/gpt-oss-20b";
 const TYPES = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css",
@@ -52,6 +54,16 @@ http
         );
         return;
       }
+      let request;
+      try {
+        request = JSON.parse(body);
+        if (!request || typeof request !== "object" || Array.isArray(request)) throw new Error("not an object");
+      } catch (e) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "The request must be a JSON object." } }));
+        return;
+      }
+      request.model = MODEL;
       try {
         const r = await fetch(AI_URL, {
           method: "POST",
@@ -59,7 +71,7 @@ http
             "Content-Type": "application/json",
             Authorization: "Bearer " + KEY,
           },
-          body,
+          body: JSON.stringify(request),
         });
         res.writeHead(r.status, { "Content-Type": "application/json" });
         res.end(await r.text());

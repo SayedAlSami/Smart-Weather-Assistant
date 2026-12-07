@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
+const http = require("http");
 
 const read = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
 const AGENT_SRC = read("js/hobbyAgent.js");
@@ -67,6 +68,7 @@ function makeApp(world, storage = new Map()) {
     if (url === "/chat" || url.endsWith("/chat")) {
       if (!world.chat) return respond(503, { error: { message: "no key" } });
       const body = JSON.parse(opts.body);
+      (world.models = world.models || []).push(body.model);
       const sys = body.messages[0].content;
       if (/offered to add these hobbies/.test(sys))
         return respond(200, { choices: [{ message: { content: JSON.stringify({ pick: world.offerPick || [] }) } }] });
@@ -600,6 +602,58 @@ test("“I want to try” an unknown hobby: names the Wikipedia article and flag
   assert.match(t, /general knowledge and the Wikipedia article “Bog snorkelling”/);
   // the AI is now told the rules that would have prevented this
   assert.match(app.world.lastClassify, /^Hobby: bog snorkelling/);
+});
+
+test("the AI model is fixed: no model box in the chat, every request uses openai/gpt-oss-20b", async () => {
+  const app = await boot();
+  await app.run(`S.persona = "analyst"; S.tab = "chat"`);
+  const html = app.run("chat()");
+  assert.match(html, /id="ci"/, "the chat itself is shown");
+  assert.doesNotMatch(html, /id="cm"|AI model/);
+  await say(app, "Can I bike to campus at 9?");
+  await say(app, "add windsurfing as a hobby");
+  assert.ok(app.world.models.length >= 2);
+  assert.ok(app.world.models.every((m) => m === "openai/gpt-oss-20b"));
+});
+
+test("server: /chat always forwards openai/gpt-oss-20b, whatever the browser sends", async () => {
+  const { spawn } = require("child_process");
+  const seen = [];
+  const fake = http.createServer((req, res) => {
+    let b = "";
+    req.on("data", (c) => (b += c)).on("end", () => {
+      seen.push(JSON.parse(b));
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ choices: [{ message: { content: "ok" } }] }));
+    });
+  });
+  await new Promise((r) => fake.listen(0, r));
+  const port = 39000 + Math.floor(Math.random() * 1000);
+  const srv = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {
+    env: { ...process.env, PORT: String(port), GROQ_API_KEY: "test-key", AI_URL: `http://127.0.0.1:${fake.address().port}/v1` },
+    stdio: "ignore",
+  });
+  try {
+    const post = async (body) => {
+      for (let i = 0; i < 50; i++) {
+        try {
+          return await fetch(`http://127.0.0.1:${port}/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+        } catch (e) {
+          await new Promise((r) => setTimeout(r, 100)); // server still starting
+        }
+      }
+      throw new Error("server did not start");
+    };
+    assert.equal((await post(JSON.stringify({ model: "some-expensive-model", messages: [{ role: "user", content: "hi" }] }))).status, 200);
+    assert.equal((await post(JSON.stringify({ messages: [{ role: "user", content: "hi" }] }))).status, 200);
+    assert.deepEqual(seen.map((b) => b.model), ["openai/gpt-oss-20b", "openai/gpt-oss-20b"]);
+    assert.equal(seen[0].messages[0].content, "hi", "the rest of the request is passed on unchanged");
+    assert.equal((await post("not json")).status, 400);
+    assert.equal(seen.length, 2, "a bad request is not forwarded");
+  } finally {
+    srv.kill();
+    fake.close();
+  }
 });
 
 test("an empty AI reply is retried once before falling back to questions", async () => {
